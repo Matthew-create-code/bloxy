@@ -75,6 +75,19 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
 .req .actions{display:flex;gap:8px}
 .req .actions button{font:600 13px var(--font-body);padding:8px 12px;border-radius:9px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
 .notice{font-size:12px;color:var(--muted);text-align:center}
+.li-top{display:grid;grid-template-columns:36px 1fr 36px;align-items:center;text-align:center}
+.stack{display:flex;flex-direction:column;gap:14px}
+#sheet{position:fixed;inset:0;z-index:50}
+#sheet .scrim{position:absolute;inset:0;background:rgba(8,10,20,.55)}
+#sheet .sheet{position:absolute;left:0;right:0;bottom:0;max-width:440px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-bottom:0;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px;animation:up .28s ease-out}
+@keyframes up{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+.sheet-h{display:flex;align-items:center;justify-content:space-between}
+.sheet-h .nm{display:flex;gap:10px;align-items:center;font-weight:600}
+.xbtn{width:36px;height:36px;border-radius:50%;border:0;background:var(--bg);color:var(--ink);font-size:20px;line-height:1;cursor:pointer}
+.acct{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:14px;padding:12px;cursor:pointer;font:inherit}
+.acct small{display:block;color:var(--muted)}
+.mini{width:36px;height:36px;border-radius:9px;background:var(--b1);color:#fff;font:700 16px var(--font-display);display:grid;place-items:center;flex:none}
+@media (prefers-reduced-motion:reduce){#sheet .sheet{animation:none}}
 @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
 </style>
 
@@ -125,11 +138,18 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
     </form>
 
     <form id="f-in" novalidate hidden>
-      <h1>Welcome back</h1>
-      <div class="field"><label for="lu">Username</label><input type="text" id="lu" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"></div>
-      <div class="field"><label for="lp">Password</label><input type="password" id="lp" autocomplete="current-password"></div>
-      <div class="banner bad" id="inErr" hidden></div>
-      <button class="primary" id="inBtn" type="submit">Log in</button>
+      <div class="li-top"><button type="button" class="xbtn" id="liClose" aria-label="Close">&times;</button><h1>Sign in</h1><span></span></div>
+      <div id="li-step1" class="stack">
+        <div class="field"><label for="lu">Username</label><input type="text" id="lu" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"></div>
+        <button class="primary" id="inNext" type="button" disabled>Next</button>
+      </div>
+      <div id="li-step2" class="stack" hidden>
+        <div class="agebox"><b id="liWho" style="overflow-wrap:anywhere"></b><button type="button" class="link" id="liChange">Change</button></div>
+        <div class="field"><label for="lp">Password</label>
+          <div class="row"><input type="password" id="lp" autocomplete="current-password"><button type="button" class="ghost" id="lpToggle" aria-pressed="false">Show</button></div></div>
+        <div class="banner bad" id="inErr" hidden></div>
+        <button class="primary" id="inBtn" type="submit">Log in</button>
+      </div>
     </form>
   </section>
 
@@ -192,6 +212,17 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
 
   <div class="notice" id="storeNote" hidden></div>
 </div>
+
+  <div id="sheet" hidden>
+    <div class="scrim" id="sheetScrim"></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT">
+      <div class="sheet-h"><div class="nm"><svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="20" width="12" height="12" rx="2" fill="#2f55ff"/><rect x="12" y="10" width="12" height="12" rx="2" fill="#38c8ff"/><rect x="22" y="0" width="12" height="12" rx="2" fill="#b8f03c"/></svg>Bloxy</div><button type="button" class="xbtn" id="sheetX" aria-label="Close">&times;</button></div>
+      <h2 id="sheetT" style="font:700 20px var(--font-display);margin:4px 0">Choose a saved account</h2>
+      <div id="sheetList" style="display:grid;gap:8px"></div>
+      <button class="link" id="sheetOther" type="button">Use another account</button>
+    </div>
+  </div>
+
 
 <script>
 (() => {
@@ -306,6 +337,7 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
     const up = b.id === "tab-up";
     $("#tab-up").setAttribute("aria-selected", up); $("#tab-in").setAttribute("aria-selected", !up);
     $("#f-up").hidden = !up; $("#f-in").hidden = up;
+    if (up) closeSheet(); else loginStart();
   }));
 
   $("#f-up").addEventListener("submit", async e => {
@@ -342,6 +374,7 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
   /* ---------- log in ---------- */
   $("#f-in").addEventListener("submit", async e => {
     e.preventDefault(); const err = $("#inErr"); setErr(err,"");
+    if (!$("#li-step1").hidden){ if ($("#lu").value.trim()) toStep2(); return; }
     const u = $("#lu").value.trim(), p = $("#lp").value;
     if (!u || !p) return setErr(err,"Enter your username and password.");
     const btn = $("#inBtn"); btn.disabled = true;
@@ -352,10 +385,37 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
       const { hash } = await hashPw(p, d.salt);
       if (hash !== d.hash) return setErr(err,bad);
       S.acct = d; try { localStorage.setItem("bloxy:session", key(d.username)); } catch(_){}
-      e.target.reset(); route();
+      addSaved(d); e.target.reset(); resetLogin(); route();
     } catch(x){ setErr(err,"Could not log in right now. Try again."); }
     finally { btn.disabled = false; }
   });
+
+  /* ---------- log in: two steps + saved accounts (username only, never passwords) ---------- */
+  const getSaved = () => { try { const a = JSON.parse(localStorage.getItem("bloxy:saved")); return Array.isArray(a) ? a : []; } catch(e){ return []; } };
+  function addSaved(a){ const l = getSaved().filter(x => x.u !== key(a.username)); l.unshift({u:key(a.username), n:a.displayName}); try { localStorage.setItem("bloxy:saved", JSON.stringify(l.slice(0,5))); } catch(_){} }
+  let sheetTimer;
+  function closeSheet(){ clearTimeout(sheetTimer); $("#sheet").hidden = true; }
+  function openSheet(){
+    const l = getSaved(); if (!l.length) return;
+    const box = $("#sheetList"); box.replaceChildren();
+    l.forEach(x => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "acct";
+      const i = document.createElement("span"); i.className = "mini"; i.textContent = x.n.charAt(0).toUpperCase();
+      const t = document.createElement("span"); const n = document.createElement("b"); n.textContent = x.n; const c = document.createElement("small"); c.textContent = "@" + x.u; t.append(n, c);
+      b.append(i, t); b.addEventListener("click", () => { closeSheet(); $("#lu").value = x.u; $("#inNext").disabled = false; toStep2(); }); box.append(b);
+    });
+    $("#sheet").hidden = false;
+  }
+  function resetLogin(){ $("#li-step1").hidden = false; $("#li-step2").hidden = true; $("#lu").value = ""; $("#lp").value = ""; $("#inNext").disabled = true; setErr($("#inErr"),""); }
+  function toStep2(){ const u = $("#lu").value.trim(); if (!u) return; $("#liWho").textContent = "@" + u; $("#li-step1").hidden = true; $("#li-step2").hidden = false; setErr($("#inErr"),""); $("#lp").focus(); }
+  function loginStart(){ resetLogin(); clearTimeout(sheetTimer); sheetTimer = setTimeout(() => { if (!$("#f-in").hidden && !$("#li-step1").hidden) openSheet(); }, 1000); }
+  $("#lu").addEventListener("input", () => { $("#inNext").disabled = !$("#lu").value.trim(); });
+  $("#inNext").addEventListener("click", toStep2);
+  $("#liChange").addEventListener("click", () => { $("#li-step1").hidden = false; $("#li-step2").hidden = true; $("#lp").value = ""; $("#lu").focus(); });
+  $("#lpToggle").addEventListener("click", e => { const p = $("#lp"), on = p.type === "password"; p.type = on ? "text" : "password"; e.currentTarget.textContent = on ? "Hide" : "Show"; e.currentTarget.setAttribute("aria-pressed", on); });
+  $("#liClose").addEventListener("click", () => $("#tab-up").click());
+  ["#sheetX","#sheetScrim","#sheetOther"].forEach(id => $(id).addEventListener("click", () => { closeSheet(); if (id === "#sheetOther") $("#lu").focus(); }));
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
 
   /* ---------- routing by account status ---------- */
   function route(){
@@ -437,7 +497,7 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
     $("#inboxBtn").hidden = !(await isAdmin());
     show("v-home");
   }
-  function logout(){ S.acct = null; try { localStorage.removeItem("bloxy:session"); } catch(_){} show("v-auth"); }
+  function logout(){ S.acct = null; resetLogin(); try { localStorage.removeItem("bloxy:session"); } catch(_){} show("v-auth"); }
   $("#outBtn").addEventListener("click", logout); $("#waitOut").addEventListener("click", logout);
 
   /* ---------- owner inbox ---------- */
