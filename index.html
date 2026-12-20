@@ -1,6 +1,9 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bloxy sign in</title>
 <meta name="claude:search" content="Sign up and log in screens for Bloxy, a block-building game platform prototype. Create an account with birthday, username, display name, password and gender, pick up an age group, run a selfie age check, and send a Request if the age group looks wrong. Looks like a game site account page.">
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Rubik:wght@500;700&display=swap">
 <style>
 /* Layout: one centered card on a faint block grid. Three stacked blocks are the mark. Cobalt is the only accent; lime and sky appear in the logo only. */
@@ -21,12 +24,11 @@
   --good:#3ddc84; --good-soft:#133624; --warn:#ffb84d; --warn-soft:#3a2b10; --bad:#ff8080; --bad-soft:#3d1a1d; --grid:#161c30; color-scheme:dark}
 
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5;
-  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:28px 28px;
+body{background:#141923;color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5;margin:0;
   padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));min-height:100%}
 .wrap{max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
 header.brand{display:flex;align-items:center;gap:10px}
-header.brand span{font-family:var(--font-display);font-weight:700;font-size:28px;letter-spacing:-.02em}
+header.brand span{color:#fff;font-family:var(--font-display);font-weight:700;font-size:28px;letter-spacing:-.02em}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px 20px;display:flex;flex-direction:column;gap:16px;min-width:0}
 h1{font-family:var(--font-display);font-weight:700;font-size:22px;margin:0;line-height:1.2;text-wrap:balance}
 p{margin:0}
@@ -74,7 +76,7 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
 .req .msg{white-space:pre-wrap;overflow-wrap:anywhere}
 .req .actions{display:flex;gap:8px}
 .req .actions button{font:600 13px var(--font-body);padding:8px 12px;border-radius:9px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
-.notice{font-size:12px;color:var(--muted);text-align:center}
+.notice{font-size:12px;color:#c7cddc;text-align:center}
 .li-top{display:grid;grid-template-columns:36px 1fr 36px;align-items:center;text-align:center}
 .stack{display:flex;flex-direction:column;gap:14px}
 #sheet{position:fixed;inset:0;z-index:50}
@@ -89,7 +91,16 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
 .mini{width:36px;height:36px;border-radius:9px;background:var(--b1);color:#fff;font:700 16px var(--font-display);display:grid;place-items:center;flex:none}
 @media (prefers-reduced-motion:reduce){#sheet .sheet{animation:none}}
 @media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+[hidden]{display:none!important}
+img{max-width:100%}
+.card{box-shadow:0 12px 40px rgba(0,0,0,.35)}
+/* Background art: desktop and landscape by default, portrait tablets, then tall phones */
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url(images/bg-desktop.webp) center/cover no-repeat}
+@media (max-aspect-ratio:1/1){body::before{background-image:url(images/bg-tablet.webp)}}
+@media (max-aspect-ratio:5/8){body::before{background-image:url(images/bg-phone.webp)}}
 </style>
+</head>
+<body>
 
 <div class="wrap">
   <header class="brand">
@@ -538,3 +549,5 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
   })();
 })();
 </script>
+</body>
+</html>
