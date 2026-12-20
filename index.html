@@ -65,6 +65,7 @@ ul.rules li.ok::before{background:var(--good);border-color:var(--good);box-shado
 .link{background:none;border:0;padding:0;color:var(--muted);font:500 13px var(--font-body);text-decoration:underline;cursor:pointer;text-align:left}
 .banner{border-radius:10px;padding:10px 12px;font-size:13px}
 .banner.warn{background:var(--warn-soft);color:var(--warn)} .banner.bad{background:var(--bad-soft);color:var(--bad)} .banner.good{background:var(--good-soft);color:var(--good)}
+.gate{min-height:120px;display:grid;place-items:center}
 .selfie{display:grid;place-items:center;aspect-ratio:1/1;max-width:260px;width:100%;margin-inline:auto;border:2px dashed var(--line);border-radius:18px;overflow:hidden;background:var(--bg);color:var(--muted);text-align:center;padding:12px}
 .selfie img{width:100%;height:100%;object-fit:cover;display:block}
 .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden}
@@ -167,15 +168,11 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   <!-- Face check -->
   <section class="card view" id="v-face" hidden>
     <h1>Check your age</h1>
-    <p class="muted">Your age group is <span class="chip" id="faceChip"></span>. Take a selfie so we can check it matches.</p>
-    <div class="selfie" id="selfie"><span>No photo yet</span></div>
-    <label class="primary" for="photo" style="text-align:center;cursor:pointer" id="photoLbl">Take a selfie</label>
-    <input type="file" id="photo" accept="image/*" capture="user" hidden>
-    <div class="bar" id="bar" hidden><i></i></div>
-    <p class="small muted" id="scanText" aria-live="polite">Your photo stays on this device and is not saved.</p>
-    <button class="primary" id="scanBtn" disabled>Check my age</button>
-    <div class="banner warn">Prototype: no real face analysis runs yet. The result below is simulated until a face age service is connected.</div>
-    <label class="test"><input type="checkbox" id="forceMismatch"> Test: simulate a wrong age group</label>
+    <p class="muted">Your age group is <span class="chip" id="faceChip"></span>. Look at the camera and follow the steps. Your video stays on this device.</p>
+    <div id="oaGate" class="gate"></div>
+    <p class="small muted" id="scanText" aria-live="polite"></p>
+    <div class="banner warn">Free on-device check. This is a prototype and not proof of age.</div>
+    <button class="link" id="testMismatch" type="button">Test: simulate a wrong age group</button>
   </section>
 
   <!-- Result -->
@@ -240,7 +237,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   const $ = s => document.querySelector(s);
   const BANDS = ["Under 9","9\u201312","13\u201316","17+"];
   const COMMON = ["password","password1","password123","12345678","123456789","1234567890","qwerty123","qwertyuiop","iloveyou","letmein123","admin123","welcome1","abc12345","11111111","bloxy123","roblox123"];
-  const S = { store:null, local:true, acct:null, unsub:null, photoUrl:null, estBand:null };
+  const S = { store:null, local:true, acct:null, unsub:null, gateId:null, estBand:null };
 
   /* ---------- storage: shared db when granted, else this device ---------- */
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -437,43 +434,44 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   }
   function chipFor(el, band){ el.textContent = isKids(band) ? band + " \u00b7 Bloxy Kids" : band; el.className = "chip" + (isKids(band) ? " kids" : ""); }
 
-  /* ---------- face check ---------- */
+  /* ---------- age check: OpenAge, free, runs on this device ---------- */
+  // min = OpenAge minAge (it passes at min + 2). max = oldest estimate we accept for the group.
+  const AGE_RULES = { "Under 9":{min:1,max:10}, "9\u201312":{min:7,max:14}, "13\u201316":{min:11,max:18}, "17+":{min:15,max:Infinity} };
+  const OA_URL = "https://cdn.jsdelivr.net/npm/@tn3w/openage@1.1.0/dist/openage.min.js";
+  function loadOpenAge(){
+    if (window.OpenAge && window.OpenAge.render) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const t = document.createElement("script"); t.src = OA_URL; t.onload = () => window.OpenAge && window.OpenAge.render ? res() : rej(new Error("no OpenAge")); t.onerror = () => rej(new Error("load")); document.head.append(t);
+    });
+  }
   function goFace(){
-    chipFor($("#faceChip"), S.acct.ageGroup);
-    resetFace(); show("v-face");
+    chipFor($("#faceChip"), S.acct.ageGroup); show("v-face"); startGate();
   }
-  function resetFace(){
-    if (S.photoUrl){ URL.revokeObjectURL(S.photoUrl); S.photoUrl = null; }
-    $("#selfie").replaceChildren(Object.assign(document.createElement("span"),{textContent:"No photo yet"}));
-    $("#photo").value = ""; $("#scanBtn").disabled = true; $("#bar").hidden = true; $("#photoLbl").textContent = "Take a selfie";
-    $("#scanText").textContent = "Your photo stays on this device and is not saved.";
+  async function startGate(){
+    const g = $("#oaGate"), note = $("#scanText"); g.replaceChildren(); note.textContent = "Loading the camera check\u2026";
+    try { await loadOpenAge(); } catch(e){ note.textContent = "Could not load the age check. Check your connection and try again."; return; }
+    if (S.gateId != null){ try { OpenAge.remove(S.gateId); } catch(_){} S.gateId = null; }
+    const r = AGE_RULES[S.acct.ageGroup] || AGE_RULES["17+"];
+    note.textContent = "";
+    S.gateId = OpenAge.render(g, {
+      mode:"serverless", layout:"inline", theme:"auto", minAge:r.min,
+      callback: token => {
+        let age = null; try { age = OpenAge.decode(token).estimatedAge; } catch(_){}
+        const tooOld = typeof age === "number" && age > r.max;
+        finishCheck(tooOld ? bandOf(Math.round(age)) : S.acct.ageGroup);
+      },
+      errorCallback: err => { if (err === "failed") finishCheck("Younger"); else note.textContent = "The camera check had a problem. Try again."; }
+    });
   }
-  $("#photo").addEventListener("change", () => {
-    const f = $("#photo").files[0]; if (!f) return;
-    if (!f.type.startsWith("image/")){ $("#scanText").textContent = "Choose a photo."; return; }
-    if (S.photoUrl) URL.revokeObjectURL(S.photoUrl);
-    S.photoUrl = URL.createObjectURL(f);
-    const img = new Image(); img.alt = "Your selfie"; img.src = S.photoUrl;
-    $("#selfie").replaceChildren(img); $("#scanBtn").disabled = false; $("#photoLbl").textContent = "Retake selfie";
-    $("#scanText").textContent = "Make sure your whole face is in the photo.";
-  });
-  $("#scanBtn").addEventListener("click", async () => {
-    $("#scanBtn").disabled = true; const bar = $("#bar"); bar.hidden = false; const i = bar.firstElementChild; i.style.width = "0";
-    $("#scanText").textContent = "Checking\u2026";
-    requestAnimationFrame(() => requestAnimationFrame(() => { i.style.width = "100%"; }));
-    await sleep(2300);
-    const idx = BANDS.indexOf(S.acct.ageGroup);
-    S.estBand = $("#forceMismatch").checked ? BANDS[(idx+1)%BANDS.length] : S.acct.ageGroup; // simulated: replace with a real face age service
-    if (S.photoUrl){ URL.revokeObjectURL(S.photoUrl); S.photoUrl = null; }
-    showResult();
-  });
+  function finishCheck(band){ S.estBand = band; if (S.gateId != null){ try { OpenAge.remove(S.gateId); } catch(_){} S.gateId = null; } showResult(); }
+  $("#testMismatch").addEventListener("click", () => { const i = BANDS.indexOf(S.acct.ageGroup); finishCheck(BANDS[(i+1)%BANDS.length]); });
 
   /* ---------- results ---------- */
   function showResult(){
     const ok = S.estBand === S.acct.ageGroup;
     chipFor($("#resChosen"), S.acct.ageGroup); chipFor($("#resEst"), S.estBand);
     $("#resTitle").textContent = ok ? "Age group confirmed" : "Age group does not match";
-    $("#resBody").textContent = ok ? "Your photo matches the age group you chose. Your account is ready." : "The check suggests a different age group. You can try again with a clearer photo.";
+    $("#resBody").textContent = ok ? "Your age check matches the age group you chose. Your account is ready." : "The check suggests a different age group. You can try the check again.";
     $("#resBtn").textContent = ok ? "Enter Bloxy" : "Try again"; $("#resBtn").dataset.ok = ok ? "1" : "";
     $("#resReq").hidden = ok; show("v-result");
   }
