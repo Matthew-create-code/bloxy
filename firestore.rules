@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function onlyStatusChanges() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+
+    // Owner accounts. Created by hand in the Firebase console, never by the app.
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+
+    // One document per taken username. Anyone can check a name, nobody can list them.
+    match /usernames/{name} {
+      allow get: if name.matches('^[a-z0-9_]{3,20}$');
+      allow create: if signedIn()
+        && name.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid;
+    }
+
+    // Player accounts. Each player reads only their own. The owner can read all.
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['username', 'displayName', 'gender', 'birthYear', 'ageGroup', 'kids', 'status', 'createdAt'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.gender in ['male', 'female']
+        && request.resource.data.ageGroup in ['Under 9', '9–11', '12–14', '15+'];
+      allow update: if signedIn() && request.auth.uid == uid && onlyStatusChanges()
+        && request.resource.data.status in ['pending', 'verified', 'review'];
+      allow update: if isAdmin() && onlyStatusChanges()
+        && request.resource.data.status in ['pending', 'verified', 'review'];
+    }
+
+    // Age group requests. A player sends one, only the owner can read the list.
+    match /requests/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'username', 'displayName', 'ageGroup', 'estimated', 'message', 'status', 'createdAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 500;
+      allow update: if isAdmin() && onlyStatusChanges()
+        && request.resource.data.status in ['approved', 'declined'];
+    }
+  }
+}
