@@ -151,12 +151,8 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
 
     <form id="f-in" novalidate hidden>
       <div class="li-top"><button type="button" class="xbtn" id="liClose" aria-label="Close">&times;</button><h1>Sign in</h1><span></span></div>
-      <div id="li-step1" class="stack">
+      <div class="stack">
         <div class="field"><label for="lu">Username</label><input type="text" id="lu" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"></div>
-        <button class="primary" id="inNext" type="button" disabled>Next</button>
-      </div>
-      <div id="li-step2" class="stack" hidden>
-        <div class="agebox"><b id="liWho" style="overflow-wrap:anywhere"></b><button type="button" class="link" id="liChange">Change</button></div>
         <div class="field"><label for="lp">Password</label>
           <div class="row"><input type="password" id="lp" autocomplete="current-password"><button type="button" class="ghost" id="lpToggle" aria-pressed="false">Show</button></div></div>
         <div class="banner bad" id="inErr" hidden></div>
@@ -385,7 +381,6 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   /* ---------- log in ---------- */
   $("#f-in").addEventListener("submit", async e => {
     e.preventDefault(); const err = $("#inErr"); setErr(err,"");
-    if (!$("#li-step1").hidden){ if ($("#lu").value.trim()) toStep2(); return; }
     const u = $("#lu").value.trim(), p = $("#lp").value;
     if (!u || !p) return setErr(err,"Enter your username and password.");
     const btn = $("#inBtn"); btn.disabled = true;
@@ -413,16 +408,12 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
       const b = document.createElement("button"); b.type = "button"; b.className = "acct";
       const i = document.createElement("span"); i.className = "mini"; i.textContent = x.n.charAt(0).toUpperCase();
       const t = document.createElement("span"); const n = document.createElement("b"); n.textContent = x.n; const c = document.createElement("small"); c.textContent = "@" + x.u; t.append(n, c);
-      b.append(i, t); b.addEventListener("click", () => { closeSheet(); $("#lu").value = x.u; $("#inNext").disabled = false; toStep2(); }); box.append(b);
+      b.append(i, t); b.addEventListener("click", () => { closeSheet(); $("#lu").value = x.u; setErr($("#inErr"),""); $("#lp").focus(); }); box.append(b);
     });
     $("#sheet").hidden = false;
   }
-  function resetLogin(){ $("#li-step1").hidden = false; $("#li-step2").hidden = true; $("#lu").value = ""; $("#lp").value = ""; $("#inNext").disabled = true; setErr($("#inErr"),""); }
-  function toStep2(){ const u = $("#lu").value.trim(); if (!u) return; $("#liWho").textContent = "@" + u; $("#li-step1").hidden = true; $("#li-step2").hidden = false; setErr($("#inErr"),""); $("#lp").focus(); }
-  function loginStart(){ resetLogin(); clearTimeout(sheetTimer); sheetTimer = setTimeout(() => { if (!$("#f-in").hidden && !$("#li-step1").hidden) openSheet(); }, 1000); }
-  $("#lu").addEventListener("input", () => { $("#inNext").disabled = !$("#lu").value.trim(); });
-  $("#inNext").addEventListener("click", toStep2);
-  $("#liChange").addEventListener("click", () => { $("#li-step1").hidden = false; $("#li-step2").hidden = true; $("#lp").value = ""; $("#lu").focus(); });
+  function resetLogin(){ $("#lu").value = ""; $("#lp").value = ""; setErr($("#inErr"),""); }
+  function loginStart(){ resetLogin(); clearTimeout(sheetTimer); sheetTimer = setTimeout(() => { if (!$("#f-in").hidden && !$("#lu").value && !$("#lp").value) openSheet(); }, 1000); }
   $("#lpToggle").addEventListener("click", e => { const p = $("#lp"), on = p.type === "password"; p.type = on ? "text" : "password"; e.currentTarget.textContent = on ? "Hide" : "Show"; e.currentTarget.setAttribute("aria-pressed", on); });
   $("#liClose").addEventListener("click", () => $("#tab-up").click());
   ["#sheetX","#sheetScrim","#sheetOther"].forEach(id => $(id).addEventListener("click", () => { closeSheet(); if (id === "#sheetOther") $("#lu").focus(); }));
