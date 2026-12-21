@@ -157,6 +157,8 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
           <div class="row"><input type="password" id="lp" autocomplete="current-password"><button type="button" class="ghost" id="lpToggle" aria-pressed="false">Show</button></div></div>
         <div class="banner bad" id="inErr" hidden></div>
         <button class="primary" id="inBtn" type="submit">Log in</button>
+        <button type="button" class="link" id="forgotBtn" style="text-align:center;align-self:center">Forgot password/username?</button>
+        <div class="banner warn" id="forgotMsg" hidden>This is coming soon. For now, ask the Bloxy owner for help.</div>
       </div>
     </form>
   </section>
@@ -412,7 +414,8 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     });
     $("#sheet").hidden = false;
   }
-  function resetLogin(){ $("#lu").value = ""; $("#lp").value = ""; setErr($("#inErr"),""); }
+  function resetLogin(){ $("#lu").value = ""; $("#lp").value = ""; setErr($("#inErr"),""); $("#forgotMsg").hidden = true; }
+  $("#forgotBtn").addEventListener("click", () => { $("#forgotMsg").hidden = false; });
   function loginStart(){ resetLogin(); clearTimeout(sheetTimer); sheetTimer = setTimeout(() => { if (!$("#f-in").hidden && !$("#lu").value && !$("#lp").value) openSheet(); }, 1000); }
   $("#lpToggle").addEventListener("click", e => { const p = $("#lp"), on = p.type === "password"; p.type = on ? "text" : "password"; e.currentTarget.textContent = on ? "Hide" : "Show"; e.currentTarget.setAttribute("aria-pressed", on); });
   $("#liClose").addEventListener("click", () => $("#tab-up").click());
