@@ -205,7 +205,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   <!-- Home -->
   <section class="card view" id="v-home" hidden>
     <div class="hero"><div class="avatar" id="hAvatar"></div><div style="min-width:0"><h1 id="hName" style="overflow-wrap:anywhere"></h1><div class="muted" id="hUser" style="overflow-wrap:anywhere"></div></div></div>
-    <div><span class="chip" id="hGroup"></span> <span class="chip kids" id="hKids" hidden>Bloxy Kids</span></div>
+    <div><span class="chip" id="hGroup"></span> <span class="chip" id="hKids" hidden></span></div>
     <div class="banner good" id="hChat"></div>
     <button class="ghost" id="inboxBtn" style="padding:12px" hidden>Open request inbox</button>
     <button class="primary" id="outBtn">Log out</button>
@@ -235,7 +235,10 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
 <script>
 (() => {
   const $ = s => document.querySelector(s);
-  const BANDS = ["Under 9","9\u201312","13\u201316","17+"];
+  const BANDS = ["Under 9","9\u201311","12\u201314","15+"];
+  const TIERS = ["Bloxy Kids","Bloxy Select","Bloxy Select","Bloxy"];
+  const tierOf = band => TIERS[BANDS.indexOf(band)] || "";
+  const labelOf = band => tierOf(band) ? band + " \u00b7 " + tierOf(band) : band;
   const COMMON = ["password","password1","password123","12345678","123456789","1234567890","qwerty123","qwertyuiop","iloveyou","letmein123","admin123","welcome1","abc12345","11111111","bloxy123","roblox123"];
   const S = { store:null, local:true, acct:null, unsub:null, gateId:null, estBand:null };
 
@@ -279,8 +282,8 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   const key = n => n.toLowerCase();
   function show(id){ document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== id); window.scrollTo(0,0); }
   function ageOf(iso){ const [y,m,d] = iso.split("-").map(Number); const t = new Date(); let a = t.getFullYear()-y; if (t.getMonth()+1 < m || (t.getMonth()+1===m && t.getDate()<d)) a--; return a; }
-  function bandOf(a){ return a<9 ? BANDS[0] : a<13 ? BANDS[1] : a<17 ? BANDS[2] : BANDS[3]; }
-  const isKids = band => band===BANDS[0] || band===BANDS[1];
+  function bandOf(a){ return a<9 ? BANDS[0] : a<12 ? BANDS[1] : a<15 ? BANDS[2] : BANDS[3]; }
+  const isKids = band => band===BANDS[0];
   function setErr(el,msg){ el.textContent = msg||""; el.hidden = !msg; }
   async function hashPw(pw, saltHex){
     const enc = new TextEncoder();
@@ -337,7 +340,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     const a = ageOf(v);
     if (a < 5 || a > 110){ t.textContent = a < 5 ? "You must be at least 5 to join" : "Check that birthday"; return; }
     const b = bandOf(a); t.textContent = "Age group";
-    const s = document.createElement("span"); s.className = "chip" + (isKids(b) ? " kids" : ""); s.textContent = isKids(b) ? b + " \u00b7 Bloxy Kids" : b; c.append(s);
+    const s = document.createElement("span"); s.className = "chip" + (isKids(b) ? " kids" : ""); s.textContent = labelOf(b); c.append(s);
   });
   $("#dname").addEventListener("input", () => hint($("#dnameHint"), "", ""));
 
@@ -427,16 +430,17 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
 
   /* ---------- routing by account status ---------- */
   function route(){
-    const a = S.acct; if (!a) return show("v-auth");
+    let a = S.acct; if (!a) return show("v-auth");
+    if (!BANDS.includes(a.ageGroup) && a.birthYear){ const g = bandOf(new Date().getFullYear() - a.birthYear); a = S.acct = { ...a, ageGroup:g, kids:isKids(g) }; }
     if (a.status === "verified") return goHome();
     if (a.status === "review") { show("v-wait"); return; }
     goFace();
   }
-  function chipFor(el, band){ el.textContent = isKids(band) ? band + " \u00b7 Bloxy Kids" : band; el.className = "chip" + (isKids(band) ? " kids" : ""); }
+  function chipFor(el, band){ el.textContent = labelOf(band); el.className = "chip" + (isKids(band) ? " kids" : ""); }
 
   /* ---------- age check: OpenAge, free, runs on this device ---------- */
   // min = OpenAge minAge (it passes at min + 2). max = oldest estimate we accept for the group.
-  const AGE_RULES = { "Under 9":{min:1,max:10}, "9\u201312":{min:7,max:14}, "13\u201316":{min:11,max:18}, "17+":{min:15,max:Infinity} };
+  const AGE_RULES = { "Under 9":{min:1,max:10}, "9\u201311":{min:7,max:13}, "12\u201314":{min:10,max:16}, "15+":{min:13,max:Infinity} };
   const OA_URL = "https://cdn.jsdelivr.net/npm/@tn3w/openage@1.1.0/dist/openage.min.js";
   function loadOpenAge(){
     if (window.OpenAge && window.OpenAge.render) return Promise.resolve();
@@ -451,7 +455,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     const g = $("#oaGate"), note = $("#scanText"); g.replaceChildren(); note.textContent = "Loading the camera check\u2026";
     try { await loadOpenAge(); } catch(e){ note.textContent = "Could not load the age check. Check your connection and try again."; return; }
     if (S.gateId != null){ try { OpenAge.remove(S.gateId); } catch(_){} S.gateId = null; }
-    const r = AGE_RULES[S.acct.ageGroup] || AGE_RULES["17+"];
+    const r = AGE_RULES[S.acct.ageGroup] || AGE_RULES["15+"];
     note.textContent = "";
     S.gateId = OpenAge.render(g, {
       mode:"serverless", layout:"inline", theme:"auto", minAge:r.min,
@@ -500,7 +504,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   async function goHome(){
     const a = S.acct;
     $("#hAvatar").textContent = a.displayName.charAt(0).toUpperCase(); $("#hName").textContent = a.displayName; $("#hUser").textContent = "@" + a.username;
-    $("#hGroup").textContent = a.ageGroup; $("#hKids").hidden = !a.kids;
+    $("#hGroup").textContent = a.ageGroup; $("#hKids").textContent = tierOf(a.ageGroup); $("#hKids").className = "chip" + (a.kids ? " kids" : ""); $("#hKids").hidden = false;
     const c = $("#hChat"); c.className = "banner " + (a.kids ? "warn" : "good");
     c.textContent = a.kids ? "Chat is off on Bloxy Kids accounts." : "Chat is on. You can read and send messages with everyone.";
     $("#inboxBtn").hidden = !(await isAdmin());
