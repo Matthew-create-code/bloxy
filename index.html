@@ -179,6 +179,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     <p class="muted" id="resBody"></p>
     <div class="agebox"><span class="small muted">You chose</span><span class="chip" id="resChosen"></span></div>
     <div class="agebox"><span class="small muted">We estimated</span><span class="chip" id="resEst"></span></div>
+    <div class="banner bad" id="resErr" hidden></div>
     <button class="primary" id="resBtn"></button>
     <button class="link" id="resReq" hidden>Request</button>
   </section>
@@ -238,44 +239,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   const tierOf = band => TIERS[BANDS.indexOf(band)] || "";
   const labelOf = band => tierOf(band) ? band + " \u00b7 " + tierOf(band) : band;
   const COMMON = ["password","password1","password123","12345678","123456789","1234567890","qwerty123","qwertyuiop","iloveyou","letmein123","admin123","welcome1","abc12345","11111111","bloxy123","roblox123"];
-  const S = { store:null, local:true, acct:null, unsub:null, gateId:null, estBand:null };
-
-  /* ---------- storage: shared db when granted, else this device ---------- */
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const lsGet = k => { try { return JSON.parse(localStorage.getItem("bloxy:"+k)); } catch(e){ return null; } };
-  const lsSet = (k,v) => { try { localStorage.setItem("bloxy:"+k, JSON.stringify(v)); } catch(e){} };
-  const localStore = {
-    get: async p => lsGet(p),
-    set: async (p,d) => lsSet(p,d),
-    claim: async () => true,
-    add: async (c,d) => lsSet(c+"/r"+Date.now(), d),
-    watch: (c,cb) => {
-      const out = [];
-      try { for (let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k.startsWith("bloxy:"+c+"/")) out.push({id:k.slice(6+c.length+1),...JSON.parse(localStorage.getItem(k))}); } } catch(e){}
-      out.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)); cb(out); return () => {};
-    }
-  };
-  async function initStore(){
-    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){}
-    S.store = localStore; S.local = true;
-    try {
-      const db = await Promise.race([window.claude?.use("db"), sleep(4000).then(()=>null)]);
-      if (!db) return;
-      const user = await window.claude.use("user");
-      const can = await user?.can?.("data.write");
-      if (can === false) return;
-      S.uid = await user?.id?.(); if (!S.uid) return;
-      S.store = {
-        get: async p => { const s = await db.doc(p).get(); return s.exists ? s.data() : null; },
-        set: (p,d) => db.doc(p).set(d),
-        claim: async p => { const r = await db.doc(p).acquire({holder:"c"+Math.random().toString(36).slice(2), ttlMs:5000}); return r.acquired; },
-        add: (c,d) => db.collection(c).add(d),
-        watch: (c,cb) => db.collection(c).orderBy("createdAt","desc").limit(50).onSnapshot(s => cb(s.docs.map(d => ({id:d.id,...d.data()}))), () => cb([]))
-      };
-      S.local = false;
-    } catch(e){ S.store = localStore; S.local = true; }
-  }
-  const isAdmin = async () => { try { const u = await window.claude?.use("user"); return !!(await u?.canEdit?.()) || !!(await u?.isOwner?.()); } catch(e){ return false; } };
+  const S = { acct:null, unsub:null, gateId:null, estBand:null };
 
   /* ---------- helpers ---------- */
   const key = n => n.toLowerCase();
@@ -292,6 +256,127 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     const hex = b => [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
     return { salt: hex(salt), hash: hex(bits) };
   }
+
+  /* ---------- backend: Firebase when configured, otherwise this device only ---------- */
+  const FIREBASE_CONFIG = null; // paste the firebaseConfig object from the Firebase console here
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const lsGet = k => { try { return JSON.parse(localStorage.getItem("bloxy:"+k)); } catch(e){ return null; } };
+  const lsSet = (k,v) => { try { localStorage.setItem("bloxy:"+k, JSON.stringify(v)); } catch(e){} };
+  const fail = code => Object.assign(new Error(code), { code });
+
+  const LocalB = {
+    local:true,
+    async init(){ try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){} },
+    async nameFree(u){ return !lsGet("users/"+key(u)); },
+    async signUp(f, pw){
+      const path = "users/"+key(f.username);
+      if (lsGet(path)) throw fail("taken");
+      const { salt, hash } = await hashPw(pw);
+      const acct = { ...f, salt, hash, status:"pending", createdAt:Date.now() };
+      lsSet(path, acct); try { localStorage.setItem("bloxy:session", key(f.username)); } catch(_){}
+      return acct;
+    },
+    async logIn(u, pw){
+      const d = lsGet("users/"+key(u)); if (!d || !d.hash) throw fail("bad");
+      const { hash } = await hashPw(pw, d.salt); if (hash !== d.hash) throw fail("bad");
+      try { localStorage.setItem("bloxy:session", key(d.username)); } catch(_){}
+      return d;
+    },
+    async restore(){ let s = null; try { s = localStorage.getItem("bloxy:session"); } catch(_){} const d = s && lsGet("users/"+s); return d && d.username ? d : null; },
+    async logOut(){ try { localStorage.removeItem("bloxy:session"); } catch(_){} },
+    async setOwnStatus(st){ const p = "users/"+key(S.acct.username), d = lsGet(p); if (d) lsSet(p, { ...d, status:st }); },
+    async sendRequest(msg, est){
+      const a = S.acct;
+      lsSet("requests/"+key(a.username), { username:a.username, displayName:a.displayName, ageGroup:a.ageGroup, estimated:est, message:msg, status:"open", createdAt:Date.now() });
+      await LocalB.setOwnStatus("review");
+    },
+    async isAdmin(){ return false; },
+    watchRequests(cb){
+      const out = [];
+      try { for (let i=0;i<localStorage.length;i++){ const k = localStorage.key(i); if (k.startsWith("bloxy:requests/")) out.push({ id:k.slice(15), ...JSON.parse(localStorage.getItem(k)) }); } } catch(e){}
+      out.sort((a,b) => (b.createdAt||0) - (a.createdAt||0)); cb(out); return () => {};
+    },
+    async resolveRequest(r, ok){
+      const p = "users/"+key(r.username), d = lsGet(p); if (d) lsSet(p, { ...d, status: ok ? "verified" : "pending" });
+      const q = "requests/"+r.id, rd = lsGet(q); if (rd) lsSet(q, { ...rd, status: ok ? "approved" : "declined" });
+    }
+  };
+
+  // Shown when Firebase is configured but cannot be reached: nothing is saved on this device by mistake.
+  const OfflineB = new Proxy({ local:false, offline:true, async restore(){ return null; }, async logOut(){}, async isAdmin(){ return false; }, watchRequests(cb){ cb([]); return () => {}; } },
+    { get: (t, k) => (k in t || k === "then" || typeof k === "symbol") ? t[k] : async () => { throw fail("offline"); } });
+
+  const emailOf = u => key(u) + "@bloxy.invalid"; // Firebase needs an email; this one is never used for mail
+  async function makeFirebase(cfg){
+    const base = "https://www.gstatic.com/firebasejs/10.12.2/";
+    const [A, Au, F] = await Promise.all([import(base+"firebase-app.js"), import(base+"firebase-auth.js"), import(base+"firebase-firestore.js")]);
+    const app = A.initializeApp(cfg), auth = Au.getAuth(app), db = F.getFirestore(app);
+    const userRef = uid => F.doc(db, "users", uid);
+    const withId = (uid, d) => ({ uid, ...d });
+    const authFail = e => { console.error("Bloxy auth error", e); return fail((e && e.code) || "error"); };
+    return {
+      local:false,
+      async init(){ await auth.authStateReady(); },
+      async nameFree(u){ return !(await F.getDoc(F.doc(db, "usernames", key(u)))).exists(); },
+      async signUp(f, pw){
+        let cred;
+        try { cred = await Au.createUserWithEmailAndPassword(auth, emailOf(f.username), pw); }
+        catch(e){ if (e && e.code === "auth/email-already-in-use") throw fail("taken"); if (e && e.code === "auth/weak-password") throw fail("weak"); throw authFail(e); }
+        const uid = cred.user.uid;
+        try {
+          const batch = F.writeBatch(db);
+          batch.set(F.doc(db, "usernames", key(f.username)), { uid, createdAt:F.serverTimestamp() });
+          batch.set(userRef(uid), { ...f, status:"pending", createdAt:F.serverTimestamp() });
+          await batch.commit();
+        } catch(e){ console.error("Bloxy profile error", e); try { await Au.deleteUser(cred.user); } catch(_){} throw fail(e && e.code === "permission-denied" ? "taken" : "error"); }
+        return withId(uid, { ...f, status:"pending" });
+      },
+      async logIn(u, pw){
+        let cred;
+        try { cred = await Au.signInWithEmailAndPassword(auth, emailOf(u), pw); }
+        catch(e){
+          const c = e && e.code;
+          if (["auth/invalid-credential","auth/user-not-found","auth/wrong-password","auth/invalid-email"].includes(c)) throw fail("bad");
+          if (c === "auth/too-many-requests") throw fail("many");
+          throw authFail(e);
+        }
+        const snap = await F.getDoc(userRef(cred.user.uid));
+        if (!snap.exists()) throw fail("noprofile");
+        return withId(cred.user.uid, snap.data());
+      },
+      async restore(){
+        const u = auth.currentUser; if (!u) return null;
+        const snap = await F.getDoc(userRef(u.uid));
+        return snap.exists() ? withId(u.uid, snap.data()) : null;
+      },
+      async logOut(){ await Au.signOut(auth); },
+      async setOwnStatus(st){ await F.updateDoc(userRef(auth.currentUser.uid), { status:st }); },
+      async sendRequest(msg, est){
+        const a = S.acct, uid = auth.currentUser.uid;
+        await F.setDoc(F.doc(db, "requests", uid), { uid, username:a.username, displayName:a.displayName, ageGroup:a.ageGroup, estimated:est, message:msg, status:"open", createdAt:F.serverTimestamp() });
+        await F.updateDoc(userRef(uid), { status:"review" });
+      },
+      async isAdmin(){ const u = auth.currentUser; if (!u) return false; try { return (await F.getDoc(F.doc(db, "admins", u.uid))).exists(); } catch(e){ return false; } },
+      watchRequests(cb){
+        return F.onSnapshot(F.query(F.collection(db, "requests"), F.orderBy("createdAt", "desc"), F.limit(50)),
+          snap => cb(snap.docs.map(d => ({ id:d.id, ...d.data() }))), () => cb([]));
+      },
+      async resolveRequest(r, ok){
+        await F.updateDoc(userRef(r.uid || r.id), { status: ok ? "verified" : "pending" });
+        await F.updateDoc(F.doc(db, "requests", r.id), { status: ok ? "approved" : "declined" });
+      }
+    };
+  }
+  async function initBackend(){
+    if (!FIREBASE_CONFIG){ await LocalB.init(); return LocalB; }
+    try {
+      return await Promise.race([
+        (async () => { const fb = await makeFirebase(FIREBASE_CONFIG); await fb.init(); return fb; })(),
+        sleep(15000).then(() => { throw new Error("timeout"); })
+      ]);
+    } catch(e){ console.error("Bloxy: Firebase did not start", e); return OfflineB; }
+  }
+  let B = LocalB;
 
   /* ---------- password rules ---------- */
   function pwRules(pw, user){
@@ -322,9 +407,9 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     if (!NAME_RE.test(v)){ hint(h,"bad","Use 3 to 20 letters, numbers or underscores."); $("#uname").setAttribute("aria-invalid","true"); return; }
     hint(h,"wait","Checking\u2026");
     try {
-      const d = await S.store.get("users/"+key(v));
+      const free = await B.nameFree(v);
       if (my !== nameSeq) return;
-      if (d && d.username){ hint(h,"bad","That username is already taken. Try another."); $("#uname").setAttribute("aria-invalid","true"); }
+      if (!free){ hint(h,"bad","That username is already taken. Try another."); $("#uname").setAttribute("aria-invalid","true"); }
       else { nameOk = true; hint(h,"ok","Username is available."); }
     } catch(e){ if (my===nameSeq) hint(h,"bad","Could not check right now. Try again."); }
     renderRules();
@@ -363,20 +448,16 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     if (!gender) return setErr(err,"Choose male or female.");
     const btn = $("#upBtn"); btn.disabled = true; btn.textContent = "Creating\u2026";
     try {
-      const path = "users/"+key(uname);
-      if (!(await S.store.claim(path))) throw new Error("busy");
-      const ex = await S.store.get(path);
-      if (ex && ex.username){ hint($("#unameHint"),"bad","That username is already taken. Try another."); throw new Error("taken"); }
-      const { salt, hash } = await hashPw(pw);
       const band = bandOf(age);
-      const acct = { username:uname, displayName:dname, gender, birthYear:Number(bday.slice(0,4)), ageGroup:band, kids:isKids(band), salt, hash, status:"pending", createdAt:Date.now() };
-      await S.store.set(path, acct);
-      S.acct = acct; try { localStorage.setItem("bloxy:session", key(uname)); } catch(_){}
+      S.acct = await B.signUp({ username:uname, displayName:dname, gender, birthYear:Number(bday.slice(0,4)), ageGroup:band, kids:isKids(band) }, pw);
       e.target.reset(); $("#ageChip").replaceChildren(); $("#ageText").textContent = "Pick your birthday to see your age group"; renderRules(); hint($("#unameHint"),"wait","");
       goFace();
     } catch(x){
-      if (x.message === "taken") setErr(err,"That username is already taken. Pick a different one.");
-      else if (x.message === "busy") setErr(err,"Someone is claiming that name right now. Try again in a moment.");
+      const c = x && x.message;
+      if (c === "taken"){ hint($("#unameHint"),"bad","That username is already taken. Try another."); setErr(err,"That username is already taken. Pick a different one."); }
+      else if (c === "weak") setErr(err,"That password was refused. Try a stronger one.");
+      else if (c === "offline" || c === "auth/network-request-failed") setErr(err,"Cannot reach the Bloxy database. Check your connection and try again.");
+      else if (c === "auth/operation-not-allowed") setErr(err,"Sign up is not turned on yet. The owner needs to enable Email/Password in Firebase.");
       else setErr(err,"Could not create the account. Try again.");
     } finally { btn.disabled = false; btn.textContent = "Continue to age check"; }
   });
@@ -388,14 +469,12 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     if (!u || !p) return setErr(err,"Enter your username and password.");
     const btn = $("#inBtn"); btn.disabled = true;
     try {
-      const d = await S.store.get("users/"+key(u));
-      const bad = "Wrong username or password.";
-      if (!d || !d.hash) return setErr(err,bad);
-      const { hash } = await hashPw(p, d.salt);
-      if (hash !== d.hash) return setErr(err,bad);
-      S.acct = d; try { localStorage.setItem("bloxy:session", key(d.username)); } catch(_){}
-      addSaved(d); e.target.reset(); resetLogin(); route();
-    } catch(x){ setErr(err,"Could not log in right now. Try again."); }
+      S.acct = await B.logIn(u, p);
+      addSaved(S.acct); e.target.reset(); resetLogin(); route();
+    } catch(x){
+      const c = x && x.message;
+      setErr(err, c === "bad" ? "Wrong username or password." : c === "many" ? "Too many tries. Wait a little and try again." : c === "offline" || c === "auth/network-request-failed" ? "Cannot reach the Bloxy database. Check your connection and try again." : "Could not log in right now. Try again.");
+    }
     finally { btn.disabled = false; }
   });
 
@@ -472,12 +551,13 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     $("#resTitle").textContent = ok ? "Age group confirmed" : "Age group does not match";
     $("#resBody").textContent = ok ? "Your age check matches the age group you chose. Your account is ready." : "The check suggests a different age group. You can try the check again.";
     $("#resBtn").textContent = ok ? "Enter Bloxy" : "Try again"; $("#resBtn").dataset.ok = ok ? "1" : "";
-    $("#resReq").hidden = ok; show("v-result");
+    $("#resReq").hidden = ok; setErr($("#resErr"),""); show("v-result");
   }
   $("#resBtn").addEventListener("click", async e => {
     if (!e.currentTarget.dataset.ok) return goFace();
-    S.acct = { ...S.acct, status:"verified" };
-    try { await S.store.set("users/"+key(S.acct.username), S.acct); } catch(x){}
+    const btn = e.currentTarget; btn.disabled = true; setErr($("#resErr"),"");
+    try { await B.setOwnStatus("verified"); } catch(x){ console.error(x); btn.disabled = false; return setErr($("#resErr"),"Could not save. Check your connection and try again."); }
+    btn.disabled = false; S.acct = { ...S.acct, status:"verified" };
     goHome();
   });
   $("#resReq").addEventListener("click", () => { $("#reqMsg").value = ""; $("#reqCount").textContent = "0 / 500"; setErr($("#reqErr"),""); show("v-request"); });
@@ -487,11 +567,10 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     const msg = $("#reqMsg").value.trim(); if (msg.length < 5) return setErr($("#reqErr"),"Write a short message so we know why.");
     const b = $("#reqSend"); b.disabled = true;
     try {
-      const a = S.acct;
-      await S.store.set("requests/"+(S.uid||key(a.username)), { username:a.username, displayName:a.displayName, ageGroup:a.ageGroup, estimated:S.estBand, message:msg, status:"open", createdAt:Date.now() });
-      S.acct = { ...a, status:"review" }; await S.store.set("users/"+key(a.username), S.acct);
+      await B.sendRequest(msg, S.estBand);
+      S.acct = { ...S.acct, status:"review" };
       show("v-wait");
-    } catch(x){ setErr($("#reqErr"),"Could not send. Try again."); }
+    } catch(x){ console.error(x); setErr($("#reqErr"), x && x.message === "offline" ? "Cannot reach the Bloxy database. Try again." : "Could not send. Try again."); }
     finally { b.disabled = false; }
   });
 
@@ -502,34 +581,33 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     $("#hGroup").textContent = a.ageGroup; $("#hKids").textContent = tierOf(a.ageGroup); $("#hKids").className = "chip" + (a.kids ? " kids" : ""); $("#hKids").hidden = false;
     const c = $("#hChat"); c.className = "banner " + (a.kids ? "warn" : "good");
     c.textContent = a.kids ? "Chat is off on Bloxy Kids accounts." : "Chat is on. You can read and send messages with everyone.";
-    $("#inboxBtn").hidden = !(await isAdmin());
+    $("#inboxBtn").hidden = !(await B.isAdmin());
     show("v-home");
   }
-  function logout(){ S.acct = null; resetLogin(); try { localStorage.removeItem("bloxy:session"); } catch(_){} show("v-auth"); }
+  async function logout(){ try { await B.logOut(); } catch(_){} S.acct = null; resetLogin(); show("v-auth"); }
   $("#outBtn").addEventListener("click", logout); $("#waitOut").addEventListener("click", logout);
 
   /* ---------- owner inbox ---------- */
   $("#inboxBack").addEventListener("click", () => { if (S.unsub) S.unsub(); S.unsub = null; goHome(); });
   $("#inboxBtn").addEventListener("click", () => {
     show("v-inbox"); const list = $("#inboxList"); list.replaceChildren(Object.assign(document.createElement("p"),{className:"muted",textContent:"Loading\u2026"}));
-    S.unsub = S.store.watch("requests", rows => {
+    S.unsub = B.watchRequests(rows => {
       list.replaceChildren();
       if (!rows.length){ list.append(Object.assign(document.createElement("p"),{className:"muted",textContent:"No requests yet."})); return; }
       rows.forEach(r => {
         const d = document.createElement("div"); d.className = "req";
         const h = document.createElement("div"); h.style.fontWeight = "600"; h.textContent = r.displayName + " (@" + r.username + ")";
-        const m = document.createElement("div"); m.className = "small muted"; m.textContent = "Chose " + r.ageGroup + " \u00b7 estimated " + r.estimated + "";
+        const m = document.createElement("div"); m.className = "small muted"; m.textContent = "Chose " + r.ageGroup + " \u00b7 estimated " + r.estimated + (r.status && r.status !== "open" ? " \u00b7 " + r.status : "");
         const t = document.createElement("div"); t.className = "msg"; t.textContent = r.message;
         d.append(h,m,t);
-        S.store.get("users/"+key(r.username)).then(u => {
-          if (!u || u.status !== "review") return;
+        if (r.status === "open"){
           const act = document.createElement("div"); act.className = "actions";
           const ap = document.createElement("button"); ap.textContent = "Approve";
           const dn = document.createElement("button"); dn.textContent = "Decline";
-          const done = async st => { ap.disabled = dn.disabled = true; try { await S.store.set("users/"+key(r.username), { ...u, status:st }); act.remove(); m.textContent += " \u00b7 " + (st==="verified" ? "approved" : "declined"); } catch(x){ ap.disabled = dn.disabled = false; } };
-          ap.addEventListener("click", () => done("verified")); dn.addEventListener("click", () => done("pending"));
+          const done = async ok => { ap.disabled = dn.disabled = true; try { await B.resolveRequest(r, ok); act.remove(); m.textContent += " \u00b7 " + (ok ? "approved" : "declined"); } catch(x){ console.error(x); ap.disabled = dn.disabled = false; } };
+          ap.addEventListener("click", () => done(true)); dn.addEventListener("click", () => done(false));
           act.append(ap,dn); d.append(act);
-        }).catch(() => {});
+        }
         list.append(d);
       });
     });
@@ -538,10 +616,12 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
   /* ---------- start ---------- */
   (async () => {
     renderRules();
-    await initStore();
-    if (S.local){ const n = $("#storeNote"); n.hidden = false; n.textContent = "Demo storage: accounts exist only on this device."; }
-    let sess = null; try { sess = localStorage.getItem("bloxy:session"); } catch(_){}
-    if (sess){ try { const d = await S.store.get("users/"+sess); if (d && d.username){ S.acct = d; return route(); } } catch(_){} }
+    B = await initBackend();
+    const n = $("#storeNote");
+    if (B.local){ n.hidden = false; n.textContent = "Demo storage: accounts exist only on this device."; }
+    else if (B.offline){ n.hidden = false; n.textContent = "Cannot reach the Bloxy database right now. Try again later."; }
+    try { S.acct = await B.restore(); } catch(_){ S.acct = null; }
+    if (S.acct) return route();
     show("v-auth");
   })();
 })();
