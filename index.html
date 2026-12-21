@@ -256,6 +256,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:#141923 url
     }
   };
   async function initStore(){
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e){}
     S.store = localStore; S.local = true;
     try {
       const db = await Promise.race([window.claude?.use("db"), sleep(4000).then(()=>null)]);
